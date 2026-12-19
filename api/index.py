@@ -6,7 +6,7 @@ import re
 import time
 import urllib.request
 import urllib.error
-from flask import Flask, request, redirect
+from flask import Flask, request, Response, stream_with_context
 
 app = Flask(__name__)
 
@@ -57,7 +57,7 @@ def stream():
 
         key_match = re.search(r'"INNERTUBE_API_KEY":"([^"]+)"', html)
         if not key_match:
-            return f"No API key (Cookies: {len(cj)})", 502
+            return "No API key", 502
         api_key = key_match.group(1)
 
         vis_match = re.search(r'"VISITOR_DATA":"([^"]+)"', html)
@@ -72,7 +72,7 @@ def stream():
                     "clientVersion": "2.20240724.00.00",
                     "visitorData": visitor_data,
                     "hl": "en",
-                    "gl": "PK"
+                    "gl": "US"
                 }
             },
             "contentCheckOk": True,
@@ -98,17 +98,55 @@ def stream():
         with opener.open(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             s_data = data.get("streamingData", {})
-            if s_data.get("hlsManifestUrl"):
-                return redirect(s_data["hlsManifestUrl"], code=302)
+            stream_url = None
             for f in s_data.get("formats", []):
                 if f.get("url"):
-                    return redirect(f["url"], code=302)
-            status = data.get("playabilityStatus", {}).get("status", "UNKNOWN")
-            reason = data.get("playabilityStatus", {}).get("reason", "")
-            return f"No stream (Cookies: {len(cj)}, Auth: {bool(auth)}) | Status: {status} | Reason: {reason}", 502
+                    stream_url = f["url"]
+                    break
+
+            if not stream_url:
+                status = data.get("playabilityStatus", {}).get("status", "UNKNOWN")
+                return f"No stream | Status: {status}", 502
+
+        # Redirect ke bajaye Vercel ke IP se seedha video stream karna (IP-lock bypass)
+        v_headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            "Origin": origin,
+            "Referer": watch_url
+        }
+        if request.headers.get("Range"):
+            v_headers["Range"] = request.headers.get("Range")
+
+        v_req = urllib.request.Request(stream_url, headers=v_headers)
+        v_resp = opener.open(v_req, timeout=20)
+
+        resp_headers = {
+            "Content-Type": v_resp.headers.get("Content-Type", "video/mp4"),
+            "Accept-Ranges": "bytes",
+            "Access-Control-Allow-Origin": "*"
+        }
+        if v_resp.headers.get("Content-Length"):
+            resp_headers["Content-Length"] = v_resp.headers.get("Content-Length")
+        if v_resp.headers.get("Content-Range"):
+            resp_headers["Content-Range"] = v_resp.headers.get("Content-Range")
+
+        def generate():
+            try:
+                while True:
+                    chunk = v_resp.read(65536)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                v_resp.close()
+
+        return Response(
+            stream_with_context(generate()),
+            status=v_resp.status,
+            headers=resp_headers
+        )
 
     except urllib.error.HTTPError as e:
-        err_body = e.read().decode("utf-8", errors="ignore")[:200]
-        return f"HTTP {e.code} (Cookies: {len(cj)}): {err_body}", 502
+        return f"HTTP {e.code}", 502
     except Exception as e:
-        return f"Error (Cookies: {len(cj)}): {str(e)}", 502
+        return f"Error: {str(e)}", 502
