@@ -1,4 +1,6 @@
+import http.cookiejar
 import json
+import os
 import re
 import urllib.request
 import urllib.error
@@ -13,19 +15,25 @@ def stream():
         return "Missing ?v=", 400
 
     host = ".".join(["www", "youtube", "com"])
-    embed_url = f"https://{host}/embed/{vid}"
+    watch_url = f"https://{host}/watch?v={vid}"
+
+    # Load cookies.txt if available
+    cj = http.cookiejar.MozillaCookieJar()
+    cookie_path = os.path.join(os.path.dirname(__file__), "..", "cookies.txt")
+    if os.path.exists(cookie_path):
+        cj.load(cookie_path, ignore_discard=True, ignore_expires=True)
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
 
     try:
-        # 1. Embed page se API key aur visitorData nikalna
+        # 1. Watch page se live API key nikalna
         page_req = urllib.request.Request(
-            embed_url,
+            watch_url,
             headers={
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-                "Accept-Language": "en-US,en;q=0.9",
-                "Referer": f"https://{host}/"
+                "Accept-Language": "en-US,en;q=0.9"
             }
         )
-        with urllib.request.urlopen(page_req, timeout=15) as p_resp:
+        with opener.open(page_req, timeout=15) as p_resp:
             html = p_resp.read().decode("utf-8", errors="ignore")
 
         key_match = re.search(r'"INNERTUBE_API_KEY":"([^"]+)"', html)
@@ -33,28 +41,21 @@ def stream():
             return "Could not find API key", 502
         api_key = key_match.group(1)
 
-        vis_match = re.search(r'"VISITOR_DATA":"([^"]+)"', html)
-        visitor_data = vis_match.group(1) if vis_match else ""
-
-        # 2. WEB_EMBEDDED_PLAYER client ke saath Player API call karna
+        # 2. ANDROID_VR client + Cookies ke saath direct stream nikalna
         api_url = f"https://{host}/youtubei/v1/player?key={api_key}&prettyPrint=false"
         payload = json.dumps({
             "videoId": vid,
             "context": {
                 "client": {
-                    "clientName": "WEB_EMBEDDED_PLAYER",
-                    "clientVersion": "1.20240723.01.00",
-                    "visitorData": visitor_data,
+                    "clientName": "ANDROID_VR",
+                    "clientVersion": "1.60.19",
+                    "deviceMake": "Oculus",
+                    "deviceModel": "Quest 3",
+                    "osName": "Android",
+                    "osVersion": "12L",
+                    "androidSdkVersion": 32,
                     "hl": "en",
                     "gl": "PK"
-                },
-                "thirdParty": {
-                    "embedUrl": f"https://{host}/"
-                }
-            },
-            "playbackContext": {
-                "contentPlaybackContext": {
-                    "html5Preference": "HTML5_PREF_WANTS"
                 }
             },
             "contentCheckOk": True,
@@ -63,18 +64,14 @@ def stream():
 
         headers = {
             "Content-Type": "application/json",
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-            "X-YouTube-Client-Name": "56",
-            "X-YouTube-Client-Version": "1.20240723.01.00",
-            "Origin": f"https://{host}",
-            "Referer": embed_url
+            "User-Agent": "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            "X-YouTube-Client-Name": "28",
+            "X-YouTube-Client-Version": "1.60.19"
         }
-        if visitor_data:
-            headers["X-Goog-Visitor-Id"] = visitor_data
 
         req = urllib.request.Request(api_url, data=payload, headers=headers)
 
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with opener.open(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             s_data = data.get("streamingData", {})
             if s_data.get("hlsManifestUrl"):
