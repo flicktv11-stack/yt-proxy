@@ -29,6 +29,7 @@ def stream():
         return "Missing ?v=", 400
 
     host = ".".join(["www", "youtube", "com"])
+    m_host = ".".join(["m", "youtube", "com"])
     origin = f"https://{host}"
     watch_url = f"{origin}/watch?v={vid}"
 
@@ -63,33 +64,35 @@ def stream():
         vis_match = re.search(r'"VISITOR_DATA":"([^"]+)"', html)
         visitor_data = vis_match.group(1) if vis_match else ""
 
-        api_url = f"{origin}/youtubei/v1/player?key={api_key}&prettyPrint=false"
+        # MWEB (Mobile Web) client + Cookies — googlevideo 403 bypass ke liye
+        api_url = f"https://{m_host}/youtubei/v1/player?key={api_key}&prettyPrint=false"
         payload = json.dumps({
             "videoId": vid,
             "context": {
                 "client": {
-                    "clientName": "WEB",
+                    "clientName": "MWEB",
                     "clientVersion": "2.20240724.00.00",
                     "visitorData": visitor_data,
                     "hl": "en",
-                    "gl": "US"
+                    "gl": "PK"
                 }
             },
             "contentCheckOk": True,
             "racyCheckOk": True
         }).encode("utf-8")
 
+        m_ua = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
         headers = {
             "Content-Type": "application/json",
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-            "X-YouTube-Client-Name": "1",
+            "User-Agent": m_ua,
+            "X-YouTube-Client-Name": "2",
             "X-YouTube-Client-Version": "2.20240724.00.00",
-            "Origin": origin,
-            "Referer": watch_url
+            "Origin": f"https://{m_host}",
+            "Referer": f"https://{m_host}/watch?v={vid}"
         }
         if visitor_data:
             headers["X-Goog-Visitor-Id"] = visitor_data
-        auth = get_sapisidhash(cj, origin)
+        auth = get_sapisidhash(cj, f"https://{m_host}") or get_sapisidhash(cj, origin)
         if auth:
             headers["Authorization"] = auth
 
@@ -108,11 +111,10 @@ def stream():
                 status = data.get("playabilityStatus", {}).get("status", "UNKNOWN")
                 return f"No stream | Status: {status}", 502
 
-        # Redirect ke bajaye Vercel ke IP se seedha video stream karna (IP-lock bypass)
         v_headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-            "Origin": origin,
-            "Referer": watch_url
+            "User-Agent": m_ua,
+            "Origin": f"https://{m_host}",
+            "Referer": f"https://{m_host}/"
         }
         if request.headers.get("Range"):
             v_headers["Range"] = request.headers.get("Range")
@@ -147,6 +149,6 @@ def stream():
         )
 
     except urllib.error.HTTPError as e:
-        return f"HTTP {e.code}", 502
+        return f"HTTP {e.code} on {e.url[:60]}", 502
     except Exception as e:
         return f"Error: {str(e)}", 502
