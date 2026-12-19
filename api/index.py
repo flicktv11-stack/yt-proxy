@@ -29,9 +29,8 @@ def stream():
         return "Missing ?v=", 400
 
     host = ".".join(["www", "youtube", "com"])
-    m_host = ".".join(["m", "youtube", "com"])
     origin = f"https://{host}"
-    watch_url = f"{origin}/watch?v={vid}"
+    tv_url = f"{origin}/tv"
 
     cj = http.cookiejar.MozillaCookieJar()
     base_dir = os.path.dirname(__file__)
@@ -44,12 +43,14 @@ def stream():
                 pass
 
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+    tv_ua = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 94.0.4606.31/7.0 TV Safari/537.36"
 
     try:
+        # 1. YouTube TV page se live API key aur visitorData nikalna
         page_req = urllib.request.Request(
-            watch_url,
+            tv_url,
             headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                "User-Agent": tv_ua,
                 "Accept-Language": "en-US,en;q=0.9"
             }
         )
@@ -58,20 +59,20 @@ def stream():
 
         key_match = re.search(r'"INNERTUBE_API_KEY":"([^"]+)"', html)
         if not key_match:
-            return "No API key", 502
+            return "No API key on TV page", 502
         api_key = key_match.group(1)
 
         vis_match = re.search(r'"VISITOR_DATA":"([^"]+)"', html)
         visitor_data = vis_match.group(1) if vis_match else ""
 
-        # MWEB (Mobile Web) client + Cookies — googlevideo 403 bypass ke liye
-        api_url = f"https://{m_host}/youtubei/v1/player?key={api_key}&prettyPrint=false"
+        # 2. TVHTML5 client + Cookies (Bina PO Token ke direct MP4 stream deta hai)
+        api_url = f"{origin}/youtubei/v1/player?key={api_key}&prettyPrint=false"
         payload = json.dumps({
             "videoId": vid,
             "context": {
                 "client": {
-                    "clientName": "MWEB",
-                    "clientVersion": "2.20240724.00.00",
+                    "clientName": "TVHTML5",
+                    "clientVersion": "7.20240724.13.00",
                     "visitorData": visitor_data,
                     "hl": "en",
                     "gl": "PK"
@@ -81,18 +82,17 @@ def stream():
             "racyCheckOk": True
         }).encode("utf-8")
 
-        m_ua = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
         headers = {
             "Content-Type": "application/json",
-            "User-Agent": m_ua,
-            "X-YouTube-Client-Name": "2",
-            "X-YouTube-Client-Version": "2.20240724.00.00",
-            "Origin": f"https://{m_host}",
-            "Referer": f"https://{m_host}/watch?v={vid}"
+            "User-Agent": tv_ua,
+            "X-YouTube-Client-Name": "7",
+            "X-YouTube-Client-Version": "7.20240724.13.00",
+            "Origin": origin,
+            "Referer": tv_url
         }
         if visitor_data:
             headers["X-Goog-Visitor-Id"] = visitor_data
-        auth = get_sapisidhash(cj, f"https://{m_host}") or get_sapisidhash(cj, origin)
+        auth = get_sapisidhash(cj, origin)
         if auth:
             headers["Authorization"] = auth
 
@@ -109,12 +109,13 @@ def stream():
 
             if not stream_url:
                 status = data.get("playabilityStatus", {}).get("status", "UNKNOWN")
-                return f"No stream | Status: {status}", 502
+                reason = data.get("playabilityStatus", {}).get("reason", "")
+                return f"No stream | Status: {status} | Reason: {reason}", 502
 
         v_headers = {
-            "User-Agent": m_ua,
-            "Origin": f"https://{m_host}",
-            "Referer": f"https://{m_host}/"
+            "User-Agent": tv_ua,
+            "Origin": origin,
+            "Referer": tv_url
         }
         if request.headers.get("Range"):
             v_headers["Range"] = request.headers.get("Range")
