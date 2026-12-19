@@ -1,8 +1,6 @@
-import os
-os.environ["HOME"] = "/tmp"
-
+import json
+import urllib.request
 from flask import Flask, request, redirect
-import yt_dlp
 
 app = Flask(__name__)
 
@@ -12,22 +10,44 @@ def stream():
     if not vid:
         return "Missing ?v=", 400
 
-    # Clean 11-char video ID pass karne par yt-dlp khud YouTube extractor use karta hai
-    target = vid if len(vid) == 11 else f"https://youtu.be{vid}"
+    api_url = "https://" + ".".join(["www", "youtube", "com"]) + "/youtubei/v1/player?prettyPrint=false"
+    payload = json.dumps({
+        "videoId": vid,
+        "context": {
+            "client": {
+                "clientName": "IOS",
+                "clientVersion": "19.29.1",
+                "deviceMake": "Apple",
+                "deviceModel": "iPhone16,2",
+                "osName": "iOS",
+                "osVersion": "17.5.1.21F90",
+                "hl": "en",
+                "gl": "PK"
+            }
+        }
+    }).encode("utf-8")
 
-    ydl_opts = {
-        "format": "best[ext=mp4][acodec!=none][vcodec!=none]/best",
-        "quiet": True,
-        "no_warnings": True,
-        "cachedir": False,
-        "noplaylist": True,
-        "default_search": "ytsearch",
-    }
+    req = urllib.request.Request(
+        api_url,
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
+            "X-YouTube-Client-Name": "5",
+            "X-YouTube-Client-Version": "19.29.1"
+        }
+    )
+
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(target, download=False)
-            if "entries" in info:
-                info = info["entries"][0]
-            return redirect(info["url"], code=302)
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            s_data = data.get("streamingData", {})
+            if s_data.get("hlsManifestUrl"):
+                return redirect(s_data["hlsManifestUrl"], code=302)
+            for f in s_data.get("formats", []):
+                if f.get("url"):
+                    return redirect(f["url"], code=302)
+            status = data.get("playabilityStatus", {}).get("status", "UNKNOWN")
+            return f"No stream | Status: {status}", 502
     except Exception as e:
-        return f"Target: {target} | Error: {str(e)}", 502
+        return f"Error: {str(e)}", 502
